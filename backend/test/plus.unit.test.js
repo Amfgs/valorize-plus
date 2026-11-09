@@ -82,6 +82,7 @@ test("gera alertas e relatórios sem expor dados e com link HTTPS da oferta", as
 
   delete require.cache[require.resolve("../src/services/emailService")];
   const {
+    sendEmailVerification,
     sendDailyEntryReminderEmail,
     sendFinancialReportEmail,
     sendProductGoalAlertEmail
@@ -89,6 +90,7 @@ test("gera alertas e relatórios sem expor dados e com link HTTPS da oferta", as
 
   try {
     const productResult = await sendProductGoalAlertEmail({
+      userId: "507f1f77bcf86cd799439011",
       email: "cliente@example.com",
       name: "Ana <script>",
       goalName: "Notebook & trabalho",
@@ -108,8 +110,12 @@ test("gera alertas e relatórios sem expor dados e com link HTTPS da oferta", as
     assert.match(deliveries[0].body.html, /href="https:\/\/loja\.example\.com\/oferta\?produto=aurora"/);
     assert.match(deliveries[0].body.html, /Notebook &lt;Aurora&gt;/);
     assert.doesNotMatch(deliveries[0].body.html, /<script>/);
+    assert.match(deliveries[0].body.html, /Parar de receber estes e-mails/);
+    assert.match(deliveries[0].body.headers["List-Unsubscribe"], /\/api\/email-preferences\/unsubscribe\?token=/);
+    assert.equal(deliveries[0].body.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
 
     const reportResult = await sendFinancialReportEmail({
+      userId: "507f1f77bcf86cd799439011",
       email: "cliente@example.com",
       name: "Ana",
       periodLabel: "01/07/2026 a 07/07/2026",
@@ -123,6 +129,7 @@ test("gera alertas e relatórios sem expor dados e com link HTTPS da oferta", as
     assert.equal(deliveries[1].config.headers.Authorization, "Bearer re_test_betterway");
 
     const reminderResult = await sendDailyEntryReminderEmail({
+      userId: "507f1f77bcf86cd799439011",
       currentStreak: 4,
       email: "cliente@example.com",
       name: "Ana <script>"
@@ -132,6 +139,15 @@ test("gera alertas e relatórios sem expor dados e com link HTTPS da oferta", as
     assert.match(deliveries[2].body.html, /4 dias em sequência/);
     assert.match(deliveries[2].body.html, /https:\/\/betterway\.com\.br\/dashboard#novo-registro/);
     assert.doesNotMatch(deliveries[2].body.html, /<script>/);
+
+    const verificationResult = await sendEmailVerification({
+      email: "cliente@example.com",
+      name: "Ana",
+      token: "12345678"
+    });
+    assert.equal(verificationResult.delivered, true);
+    assert.equal(deliveries[3].body.headers, undefined);
+    assert.doesNotMatch(deliveries[3].body.html, /Parar de receber estes e-mails/);
   } finally {
     axios.post = originalPost;
     delete require.cache[require.resolve("../src/services/emailService")];

@@ -558,6 +558,7 @@ async function evaluateProductGoalAlerts({ goal, user }) {
   if (reasons.length && preferences.emailEnabled && preferences.goalAlerts && preferences.productAlerts && user.email) {
     try {
       const result = await sendProductGoalAlertEmail({
+        userId: user.id,
         email: user.email,
         name: user.name,
         goalName: goal.name,

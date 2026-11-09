@@ -29,6 +29,7 @@ delete process.env.GOOGLE_CLIENT_ID;
 const app = require("../src/app");
 const repository = require("../src/services/repository");
 const paymentService = require("../src/services/paymentService");
+const { createUnsubscribeToken } = require("../src/services/emailService");
 
 async function startServer() {
   const server = app.listen(0);
@@ -48,7 +49,9 @@ async function api(baseUrl, pathname, { token, body, method = "GET", rawBody, he
     body: rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined
   });
   const text = await response.text();
-  return { status: response.status, data: text ? JSON.parse(text) : null, headers: response.headers };
+  const contentType = response.headers.get("content-type") || "";
+  const data = text ? (contentType.includes("application/json") ? JSON.parse(text) : text) : null;
+  return { status: response.status, data, headers: response.headers };
 }
 
 async function createVerifiedUser(baseUrl, suffix, overrides = {}) {
@@ -395,6 +398,42 @@ test("protege contas, compartilhamentos e dados financeiros de ponta a ponta", a
     limitThreshold: 85,
     goalThreshold: 80
   });
+
+  const unsubscribeToken = createUnsubscribeToken(userA.user.id);
+  const unsubscribeConfirmation = await api(
+    baseUrl,
+    `/email-preferences/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`
+  );
+  assert.equal(unsubscribeConfirmation.status, 200);
+  assert.match(unsubscribeConfirmation.data, /Cancelar e-mails da BW/);
+  assert.match(unsubscribeConfirmation.data, /Parar de receber e-mails/);
+
+  const invalidUnsubscribe = await api(baseUrl, "/email-preferences/unsubscribe?token=invalid-token");
+  assert.equal(invalidUnsubscribe.status, 400);
+  assert.match(invalidUnsubscribe.data, /Link inválido/);
+
+  const unsubscribed = await api(
+    baseUrl,
+    `/email-preferences/unsubscribe?token=${encodeURIComponent(unsubscribeToken)}`,
+    {
+      method: "POST",
+      rawBody: "List-Unsubscribe=One-Click",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" }
+    }
+  );
+  assert.equal(unsubscribed.status, 200);
+  assert.match(unsubscribed.data, /E-mails cancelados/);
+
+  const afterUnsubscribe = await api(baseUrl, "/auth/me", { token: userA.token });
+  assert.equal(afterUnsubscribe.data.user.notificationPreferences.emailEnabled, false);
+  assert.equal(afterUnsubscribe.data.user.notificationPreferences.dailyEntryReminder, false);
+
+  const restoreEmails = await api(baseUrl, "/auth/me", {
+    method: "PUT",
+    token: userA.token,
+    body: { notificationPreferences: { emailEnabled: true, dailyEntryReminder: true } }
+  });
+  assert.equal(restoreEmails.status, 200);
 
   const completedSimulation = await api(baseUrl, "/auth/me", {
     method: "PUT",

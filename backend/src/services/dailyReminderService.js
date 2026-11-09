@@ -5,7 +5,12 @@ const { buildTransactionStreak, dateKeyInTimeZone } = require("../utils/streak")
 const DELIVERY_BATCH_SIZE = 5;
 
 async function sendUserDailyReminder(user, now = new Date()) {
-  if (!user?.email || user.emailVerified === false || user.notificationPreferences?.dailyEntryReminder === false) {
+  if (
+    !user?.email ||
+    user.emailVerified === false ||
+    user.notificationPreferences?.emailEnabled === false ||
+    user.notificationPreferences?.dailyEntryReminder === false
+  ) {
     return "disabled";
   }
 
@@ -18,6 +23,7 @@ async function sendUserDailyReminder(user, now = new Date()) {
   if (streak.todayLogged) return "already-updated";
 
   const result = await sendDailyEntryReminderEmail({
+    userId: user.id,
     currentStreak: streak.currentStreak,
     email: user.email,
     name: user.name

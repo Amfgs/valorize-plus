@@ -20,6 +20,7 @@ const billingRoutes = require("./routes/billingRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const maintenanceRoutes = require("./routes/maintenanceRoutes");
+const emailPreferenceRoutes = require("./routes/emailPreferenceRoutes");
 const { isMemoryMode } = require("./config/db");
 const { allowedOrigins, isProduction } = require("./config/security");
 
@@ -96,6 +97,7 @@ app.use("/api/billing", billingRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/reports", reportRoutes);
 app.use("/api/maintenance", maintenanceRoutes);
+app.use("/api/email-preferences", emailPreferenceRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: "Rota não encontrada." });

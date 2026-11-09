@@ -74,6 +74,7 @@ async function sendUserReport(user, frequency, now = new Date()) {
   if (state[stateKey] === report.period.key) return false;
 
   const result = await sendFinancialReportEmail({
+    userId: user.id,
     email: user.email,
     name: user.name,
     periodLabel: report.period.label,

@@ -1,6 +1,7 @@
 const nodemailer = require("nodemailer");
 const axios = require("axios");
-const { isProduction } = require("../config/security");
+const jwt = require("jsonwebtoken");
+const { getJwtSecret, isProduction } = require("../config/security");
 
 const BRAND_NAME = "Better Way";
 const DEFAULT_EMAIL_FROM = "Better Way <no-reply@mail.betterway.com.br>";
@@ -47,14 +48,50 @@ function safeHttpsHref(value) {
   }
 }
 
-async function deliverEmail({ email, subject, text, html }) {
+function createUnsubscribeToken(userId) {
+  if (!userId) return "";
+  return jwt.sign(
+    { sub: String(userId), purpose: "email_unsubscribe" },
+    getJwtSecret(),
+    { algorithm: "HS256", audience: "betterway-email", issuer: "betterway" }
+  );
+}
+
+function unsubscribeUrl(userId) {
+  const token = createUnsubscribeToken(userId);
+  if (!token) return "";
+  const apiUrl = String(process.env.PUBLIC_API_URL || "https://api.betterway.com.br").replace(/\/$/, "");
+  return `${apiUrl}/api/email-preferences/unsubscribe?token=${encodeURIComponent(token)}`;
+}
+
+function withUnsubscribe({ userId, text, html }) {
+  const url = unsubscribeUrl(userId);
+  if (!url) return { text, html, headers: undefined };
+  const safeUrl = safeHttpsHref(url);
+  return {
+    text: `${text}\n\nNão quer mais receber alertas e relatórios da BW? Cancele a inscrição: ${url}`,
+    html: `${html}
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:0 32px 32px;text-align:center;">
+        <p style="border-top:1px solid #dce6e1;color:#52635b;font-size:12px;line-height:1.5;margin:0;padding-top:20px;">
+          Você recebeu este e-mail porque ativou os alertas da BW.
+        </p>
+        <a href="${safeUrl}" style="border:1px solid #9eb5aa;border-radius:8px;color:#315247;display:inline-block;font-size:12px;font-weight:700;margin-top:10px;padding:9px 13px;text-decoration:none;">Parar de receber estes e-mails</a>
+      </div>`,
+    headers: {
+      "List-Unsubscribe": `<${url}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    }
+  };
+}
+
+async function deliverEmail({ email, subject, text, html, headers }) {
   const from = process.env.EMAIL_FROM || (process.env.RESEND_API_KEY ? DEFAULT_EMAIL_FROM : process.env.SMTP_USER);
 
   if (hasResendConfig()) {
     try {
       await axios.post(
         "https://api.resend.com/emails",
-        { from, to: [email], subject, text, html },
+        { from, to: [email], subject, text, html, ...(headers ? { headers } : {}) },
         {
           headers: {
             Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
@@ -88,7 +125,11 @@ async function deliverEmail({ email, subject, text, html }) {
   }
 
   const transporter = createTransporter();
-  await transporter.sendMail({ from, to: email, subject, text, html });
+  await transporter.sendMail({ from, to: email, subject, text, html, headers });
+}
+
+async function deliverNotificationEmail({ userId, ...message }) {
+  return deliverEmail({ ...message, ...withUnsubscribe({ userId, text: message.text, html: message.html }) });
 }
 
 async function sendPasswordResetEmail({ email, name, token }) {
@@ -167,7 +208,7 @@ function currency(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
 }
 
-async function sendLimitAlertEmail({ email, name, usagePercent, spent, limit }) {
+async function sendLimitAlertEmail({ userId, email, name, usagePercent, spent, limit }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const roundedUsage = Math.round(Number(usagePercent || 0));
@@ -183,7 +224,8 @@ async function sendLimitAlertEmail({ email, name, usagePercent, spent, limit }) 
     "Investimentos não entram nesse cálculo. Abra a BW para revisar os lançamentos antes da próxima decisão."
   ].join("\n");
 
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject,
     text,
@@ -204,7 +246,7 @@ async function sendLimitAlertEmail({ email, name, usagePercent, spent, limit }) 
   return { delivered: true };
 }
 
-async function sendGoalReachedEmail({ email, name, goalName, targetAmount }) {
+async function sendGoalReachedEmail({ userId, email, name, goalName, targetAmount }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const safeGoalName = escapeHtml(goalName);
@@ -218,7 +260,8 @@ async function sendGoalReachedEmail({ email, name, goalName, targetAmount }) {
     "Abra a BW para acompanhar o histórico e escolher o próximo passo."
   ].join("\n");
 
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject,
     text,
@@ -236,7 +279,7 @@ async function sendGoalReachedEmail({ email, name, goalName, targetAmount }) {
   return { delivered: true };
 }
 
-async function sendGoalProgressEmail({ email, name, goalName, currentAmount, targetAmount, progress }) {
+async function sendGoalProgressEmail({ userId, email, name, goalName, currentAmount, targetAmount, progress }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const safeGoalName = escapeHtml(goalName);
@@ -246,7 +289,8 @@ async function sendGoalProgressEmail({ email, name, goalName, currentAmount, tar
     ? `Meta atingida: ${String(goalName || "sua meta").slice(0, 80)}`
     : `Sua meta chegou a ${roundedProgress}%`;
 
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject,
     text: [
@@ -275,7 +319,7 @@ async function sendGoalProgressEmail({ email, name, goalName, currentAmount, tar
   return { delivered: true };
 }
 
-async function sendDailyEntryReminderEmail({ email, name, currentStreak = 0 }) {
+async function sendDailyEntryReminderEmail({ userId, email, name, currentStreak = 0 }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const streak = Math.max(Number(currentStreak || 0), 0);
@@ -284,7 +328,8 @@ async function sendDailyEntryReminderEmail({ email, name, currentStreak = 0 }) {
     ? `Sua sequência atual é de ${streak} ${streak === 1 ? "dia" : "dias"}. Um registro hoje mantém essa chama acesa.`
     : "Um registro hoje é suficiente para começar sua sequência na BW.";
 
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject: "Seu dia financeiro está em dia?",
     text: [
@@ -312,7 +357,7 @@ async function sendDailyEntryReminderEmail({ email, name, currentStreak = 0 }) {
   return { delivered: true };
 }
 
-async function sendFinancialReportEmail({ email, name, periodLabel, totals, goals, frequency }) {
+async function sendFinancialReportEmail({ userId, email, name, periodLabel, totals, goals, frequency }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const safePeriod = escapeHtml(periodLabel);
@@ -323,7 +368,8 @@ async function sendFinancialReportEmail({ email, name, periodLabel, totals, goal
     </tr>
   `).join("");
   const subject = `Seu relatório ${frequency === "weekly" ? "semanal" : "mensal"} da BW`;
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject,
     text: [
@@ -357,7 +403,7 @@ async function sendFinancialReportEmail({ email, name, periodLabel, totals, goal
   return { delivered: true };
 }
 
-async function sendProductGoalAlertEmail({ email, name, goalName, product, currentAmount, reasons }) {
+async function sendProductGoalAlertEmail({ userId, email, name, goalName, product, currentAmount, reasons }) {
   if (!emailConfigured()) return { delivered: false };
   const safeName = escapeHtml(name);
   const safeGoalName = escapeHtml(goalName);
@@ -394,7 +440,8 @@ async function sendProductGoalAlertEmail({ email, name, goalName, product, curre
     ...(affordable ? [`<div style="border:1px solid #cce8da;border-radius:8px;padding:14px;"><strong style="display:block;color:#0d6b4f;">Sua caixinha já é suficiente</strong><span style="font-size:14px;">${currency(currentAmount)} guardados para um preço de ${currency(product.currentPrice)}</span></div>`] : [])
   ].join("");
 
-  await deliverEmail({
+  await deliverNotificationEmail({
+    userId,
     email,
     subject,
     text,
@@ -418,6 +465,7 @@ async function sendProductGoalAlertEmail({ email, name, goalName, product, curre
 }
 
 module.exports = {
+  createUnsubscribeToken,
   emailConfigured,
   sendDailyEntryReminderEmail,
   sendEmailVerification,

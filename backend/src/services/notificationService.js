@@ -44,6 +44,7 @@ async function maybeSendLimitAlert({ user, month, spent, limit }) {
 
   try {
     const result = await sendLimitAlertEmail({
+      userId: user.id,
       email: user.email,
       name: user.name,
       usagePercent,
@@ -76,6 +77,7 @@ async function maybeSendGoalReachedAlert({ user, goal }) {
 
   try {
     const result = await sendGoalReachedEmail({
+      userId: user.id,
       email: user.email,
       name: user.name,
       goalName: goal.name,
@@ -112,6 +114,7 @@ async function maybeSendGoalProgressAlert({ user, goal }) {
 
   try {
     const result = await sendGoalProgressEmail({
+      userId: user.id,
       email: user.email,
       name: user.name,
       goalName: goal.name,
